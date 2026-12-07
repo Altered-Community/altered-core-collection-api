@@ -5,6 +5,7 @@ namespace App\Service;
 use App\Client\AlteredCoreClient;
 use App\Entity\User;
 use App\Repository\CollectionCardViewRepository;
+use App\Util\TextSearch;
 
 /**
  * Powers GET /api/collection/playset/cards — the "shopping list" view that walks the WHOLE playset
@@ -329,7 +330,7 @@ class CollectionPlaysetCardsService
                 continue;
             }
             $name = $this->localize($card['name'], $locale);
-            if ($nameFilter !== null && $nameFilter !== '' && ($name === null || stripos($name, $nameFilter) === false)) {
+            if ($nameFilter !== null && $nameFilter !== '' && ($name === null || !TextSearch::matches($name . ' ' . ($card['baseReference'] ?? ''), $nameFilter))) {
                 continue;
             }
 

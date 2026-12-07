@@ -4,6 +4,7 @@ namespace App\Repository;
 
 use App\Entity\CollectionCardView;
 use App\Entity\User;
+use App\Util\TextSearch;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
 
@@ -45,10 +46,8 @@ class CollectionCardViewRepository extends ServiceEntityRepository
             $qb->andWhere('v.rarity IN (:rarity)')->setParameter('rarity', (array) $filters['rarity']);
         }
         if (!empty($filters['cardReference'])) {
-            $qb->andWhere('v.cardReference LIKE :cardRef')->setParameter('cardRef', '%'.$filters['cardReference'].'%');
-        }
-        if (!empty($filters['name'])) {
-            $qb->andWhere('v.name LIKE :name')->setParameter('name', '%'.$filters['name'].'%');
+            $qb->andWhere('LOWER(v.cardReference) LIKE :cardRef')
+               ->setParameter('cardRef', '%' . mb_strtolower((string) $filters['cardReference'], 'UTF-8') . '%');
         }
         if (!empty($filters['cardType'])) {
             $qb->andWhere('v.cardType = :cardType')->setParameter('cardType', $filters['cardType']);
@@ -77,7 +76,20 @@ class CollectionCardViewRepository extends ServiceEntityRepository
         $this->applyRangeFilter($qb, $filters, 'mountainPower');
         $this->applyRangeFilter($qb, $filters, 'forestPower');
 
-        return $qb->getQuery()->getResult();
+        $results = $qb->getQuery()->getResult();
+
+        if (!empty($filters['name']) && is_string($filters['name'])) {
+            $needle = $filters['name'];
+            $results = array_values(array_filter(
+                $results,
+                static fn (CollectionCardView $v): bool => TextSearch::matches(
+                    ($v->getName() ?? '') . ' ' . $v->getCardReference(),
+                    $needle,
+                ),
+            ));
+        }
+
+        return $results;
     }
 
     /**

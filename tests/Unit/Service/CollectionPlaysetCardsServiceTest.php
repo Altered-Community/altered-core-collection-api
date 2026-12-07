@@ -301,6 +301,23 @@ class CollectionPlaysetCardsServiceTest extends TestCase
         $this->assertSame('Leonardo da Vinci', $result['items'][0]['name']);
     }
 
+    public function testNameFilterIsAccentInsensitiveAndMatchesUppercaseLeadingLetters(): void
+    {
+        $this->mockUniverse([
+            $this->version('ALT_CORE_B_AX_04_C', 'AX', 'COMMON', false, 'CHARACTER', 'CORE', 'Élémentaire de Kélon'),
+            $this->version('ALT_CORE_B_LY_04_C', 'LY', 'COMMON', false, 'CHARACTER', 'CORE', 'Martengale'),
+            $this->version('ALT_ALIZE_B_BR_39_C', 'BR', 'COMMON', false, 'CHARACTER', 'ALIZE', 'Amarok'),
+        ]);
+        $this->mockOwned([]);
+
+        $elem = $this->service->listCards($this->user, nameFilter: 'elementaire');
+        $this->assertSame(1, $elem['totalItems']);
+        $this->assertSame('Élémentaire de Kélon', $elem['items'][0]['name']);
+
+        $mar = $this->service->listCards($this->user, nameFilter: 'mar');
+        $this->assertSame(2, $mar['totalItems']);
+    }
+
     public function testExaltedCardHasSingleVersion(): void
     {
         $this->mockUniverse([$this->version('ALT_DUSTER_B_AX_95_E', 'AX', 'EXALTED', false)]);
