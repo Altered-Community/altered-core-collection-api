@@ -499,4 +499,29 @@ class CollectionPlaysetCardsServiceTest extends TestCase
 
         $this->assertArrayNotHasKey('ownedCardProducts', $version);
     }
+
+    public function testHugePageNumberDoesNotOverflowSliceOffset(): void
+    {
+        $this->mockUniverse([$this->version('ALT_DUSTER_B_AX_88_C', 'AX', 'COMMON', false)]);
+        $this->mockOwned([]);
+
+        $result = $this->service->listCards($this->user, page: PHP_INT_MAX, itemsPerPage: 100);
+
+        $this->assertSame([], $result['items']);
+        $this->assertSame(1, $result['totalItems']);
+        $this->assertSame(1, $result['totalPages']);
+    }
+
+    public function testNameFilterMatchesAccentedFrenchCaseInsensitively(): void
+    {
+        $card = $this->version('ALT_CORE_B_AX_10_C', 'AX', 'COMMON', false, 'CHARACTER', 'CORE', 'Agile Scout');
+        $card['name']['fr'] = 'Éclaireuse Agile';
+        $this->mockUniverse([$card]);
+        $this->mockOwned([]);
+
+        $result = $this->service->listCards($this->user, locale: 'fr', nameFilter: 'éclaireuse agile');
+
+        $this->assertSame(1, $result['totalItems']);
+        $this->assertSame('Éclaireuse Agile', $result['items'][0]['name']);
+    }
 }

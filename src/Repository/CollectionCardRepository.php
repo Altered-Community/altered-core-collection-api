@@ -14,9 +14,9 @@ class CollectionCardRepository extends ServiceEntityRepository
         parent::__construct($registry, CollectionCard::class);
     }
 
-    public function findOneByReferenceAndUser(string $cardReference, User $user): ?CollectionCard
+    public function findOneByReferenceAndUser(string $cardReference, User $user, bool $isFoil = false): ?CollectionCard
     {
-        return $this->findOneBy(['cardReference' => $cardReference, 'user' => $user]);
+        return $this->findOneBy(['cardReference' => $cardReference, 'user' => $user, 'isFoil' => $isFoil]);
     }
 
     /** @return CollectionCard[] */

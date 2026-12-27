@@ -105,4 +105,18 @@ class CollectionProviderTest extends TestCase
 
         $this->assertSame([], $result);
     }
+
+    public function testProvideItemRejectsZeroNegativeOrInt32OverflowIdWithoutQueryingRepository(): void
+    {
+        $this->repository->expects($this->never())->method('findOneByIdAndUser');
+
+        foreach ([0, -1, '0', '2147483648', '99999999999999999999999', 'abc'] as $badId) {
+            try {
+                $this->provider->provide(new Get(), ['id' => $badId]);
+                $this->fail('Expected NotFoundHttpException for out-of-range id.');
+            } catch (NotFoundHttpException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
 }

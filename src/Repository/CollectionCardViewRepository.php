@@ -5,10 +5,18 @@ namespace App\Repository;
 use App\Entity\CollectionCardView;
 use App\Entity\User;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
+use Doctrine\ORM\QueryBuilder;
 use Doctrine\Persistence\ManagerRegistry;
+use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 
 class CollectionCardViewRepository extends ServiceEntityRepository
 {
+    private const MAX_FILTER_LIST_ITEMS = 50;
+    private const MAX_FILTER_STRING_LEN = 255;
+    private const MAX_LIST_ITEM_LEN     = 100;
+    private const SMALLINT_MIN          = -32768;
+    private const SMALLINT_MAX          = 32767;
+
     public function __construct(ManagerRegistry $registry)
     {
         parent::__construct($registry, CollectionCardView::class);
@@ -35,42 +43,61 @@ class CollectionCardViewRepository extends ServiceEntityRepository
             ->setParameter('user', $user)
             ->orderBy('v.cardReference', 'ASC');
 
-        if (!empty($filters['cardSet'])) {
-            $qb->andWhere('v.cardSet IN (:cardSet)')->setParameter('cardSet', (array) $filters['cardSet']);
+        $cardSet = $this->normalizeStringListFilter($filters, 'cardSet');
+        if ($cardSet !== []) {
+            $qb->andWhere('v.cardSet IN (:cardSet)')->setParameter('cardSet', $cardSet);
         }
-        if (!empty($filters['faction'])) {
-            $qb->andWhere('v.faction IN (:faction)')->setParameter('faction', (array) $filters['faction']);
+
+        $faction = $this->normalizeStringListFilter($filters, 'faction');
+        if ($faction !== []) {
+            $qb->andWhere('v.faction IN (:faction)')->setParameter('faction', $faction);
         }
-        if (!empty($filters['rarity'])) {
-            $qb->andWhere('v.rarity IN (:rarity)')->setParameter('rarity', (array) $filters['rarity']);
+
+        $rarity = $this->normalizeStringListFilter($filters, 'rarity');
+        if ($rarity !== []) {
+            $qb->andWhere('v.rarity IN (:rarity)')->setParameter('rarity', $rarity);
         }
-        if (!empty($filters['cardReference'])) {
-            $qb->andWhere('v.cardReference LIKE :cardRef')->setParameter('cardRef', '%'.$filters['cardReference'].'%');
+
+        $cardReference = $this->normalizeScalarStringFilter($filters, 'cardReference');
+        if ($cardReference !== null) {
+            $qb->andWhere('v.cardReference LIKE :cardRef')->setParameter('cardRef', '%' . $cardReference . '%');
         }
-        if (!empty($filters['name'])) {
-            $qb->andWhere('v.name LIKE :name')->setParameter('name', '%'.$filters['name'].'%');
+
+        $name = $this->normalizeScalarStringFilter($filters, 'name');
+        if ($name !== null) {
+            $qb->andWhere('v.name LIKE :name')->setParameter('name', '%' . $name . '%');
         }
-        if (!empty($filters['cardType'])) {
-            $qb->andWhere('v.cardType = :cardType')->setParameter('cardType', $filters['cardType']);
+
+        $cardType = $this->normalizeScalarStringFilter($filters, 'cardType');
+        if ($cardType !== null) {
+            $qb->andWhere('v.cardType = :cardType')->setParameter('cardType', $cardType);
         }
-        if (!empty($filters['variation'])) {
-            $qb->andWhere('v.variation = :variation')->setParameter('variation', $filters['variation']);
+
+        $variation = $this->normalizeScalarStringFilter($filters, 'variation');
+        if ($variation !== null) {
+            $qb->andWhere('v.variation = :variation')->setParameter('variation', $variation);
         }
-        if (!empty($filters['subTypes'])) {
-            $this->applySubTypesFilter($qb, $filters['subTypes']);
+
+        $subTypes = $this->normalizeScalarStringFilter($filters, 'subTypes');
+        if ($subTypes !== null && trim($subTypes) !== '') {
+            $this->applySubTypesFilter($qb, $subTypes);
         }
-        if (array_key_exists('isFoil', $filters) && $filters['isFoil'] !== null && $filters['isFoil'] !== '') {
-            $qb->andWhere('v.isFoil = :isFoil')
-               ->setParameter('isFoil', filter_var($filters['isFoil'], FILTER_VALIDATE_BOOLEAN));
+
+        $isFoil = $this->normalizeBooleanFilter($filters, 'isFoil');
+        if ($isFoil !== null) {
+            $qb->andWhere('v.isFoil = :isFoil')->setParameter('isFoil', $isFoil);
         }
-        if (array_key_exists('isBanned', $filters) && $filters['isBanned'] !== null && $filters['isBanned'] !== '') {
-            $qb->andWhere('v.isBanned = :isBanned')
-               ->setParameter('isBanned', filter_var($filters['isBanned'], FILTER_VALIDATE_BOOLEAN));
+
+        $isBanned = $this->normalizeBooleanFilter($filters, 'isBanned');
+        if ($isBanned !== null) {
+            $qb->andWhere('v.isBanned = :isBanned')->setParameter('isBanned', $isBanned);
         }
-        if (array_key_exists('isSuspended', $filters) && $filters['isSuspended'] !== null && $filters['isSuspended'] !== '') {
-            $qb->andWhere('v.isSuspended = :isSuspended')
-               ->setParameter('isSuspended', filter_var($filters['isSuspended'], FILTER_VALIDATE_BOOLEAN));
+
+        $isSuspended = $this->normalizeBooleanFilter($filters, 'isSuspended');
+        if ($isSuspended !== null) {
+            $qb->andWhere('v.isSuspended = :isSuspended')->setParameter('isSuspended', $isSuspended);
         }
+
         $this->applyRangeFilter($qb, $filters, 'mainCost');
         $this->applyRangeFilter($qb, $filters, 'recallCost');
         $this->applyRangeFilter($qb, $filters, 'oceanPower');
@@ -84,35 +111,60 @@ class CollectionCardViewRepository extends ServiceEntityRepository
      * Supports both exact (?mainCost=3) and range (?mainCost[gte]=2&mainCost[lte]=5) syntax.
      * Operators: gte, lte, gt, lt, between (e.g. "2..5").
      */
-    private function applyRangeFilter(\Doctrine\ORM\QueryBuilder $qb, array $filters, string $field): void
+    private function applyRangeFilter(QueryBuilder $qb, array $filters, string $field): void
     {
-        $value = $filters[$field] ?? null;
+        if (!array_key_exists($field, $filters)) {
+            return;
+        }
+
+        $value = $filters[$field];
         if ($value === null || $value === '') {
             return;
         }
 
         if (!is_array($value)) {
-            $qb->andWhere("v.$field = :$field")->setParameter($field, (int) $value);
+            $qb->andWhere("v.$field = :$field")->setParameter($field, $this->parseSmallInt($value, $field));
             return;
         }
 
         $ops = ['gte' => '>=', 'lte' => '<=', 'gt' => '>', 'lt' => '<'];
-        foreach ($ops as $key => $operator) {
-            if (isset($value[$key]) && $value[$key] !== '') {
-                $param = $field . '_' . $key;
-                $qb->andWhere("v.$field $operator :$param")->setParameter($param, (int) $value[$key]);
+        foreach ($value as $key => $ignored) {
+            if (!is_string($key) || (!isset($ops[$key]) && $key !== 'between')) {
+                throw new BadRequestHttpException(sprintf(
+                    'Invalid range operator for "%s". Allowed: gte, lte, gt, lt, between.',
+                    $field,
+                ));
             }
         }
 
-        if (isset($value['between']) && str_contains((string) $value['between'], '..')) {
-            [$min, $max] = explode('..', (string) $value['between'], 2);
+        foreach ($ops as $key => $operator) {
+            if (array_key_exists($key, $value) && $value[$key] !== null && $value[$key] !== '') {
+                $param = $field . '_' . $key;
+                $qb->andWhere("v.$field $operator :$param")
+                   ->setParameter($param, $this->parseSmallInt($value[$key], $field . '[' . $key . ']'));
+            }
+        }
+
+        if (array_key_exists('between', $value) && $value['between'] !== null && $value['between'] !== '') {
+            $between = $value['between'];
+            if (!is_string($between) || str_contains($between, "\0") || !str_contains($between, '..')) {
+                throw new BadRequestHttpException(sprintf(
+                    'Query parameter "%s[between]" must use "min..max" integer format.',
+                    $field,
+                ));
+            }
+
+            [$minRaw, $maxRaw] = explode('..', $between, 2);
+            $min = $this->parseSmallInt($minRaw, $field . '[between]');
+            $max = $this->parseSmallInt($maxRaw, $field . '[between]');
+
             $qb->andWhere("v.$field BETWEEN :{$field}_min AND :{$field}_max")
-               ->setParameter("{$field}_min", (int) $min)
-               ->setParameter("{$field}_max", (int) $max);
+               ->setParameter("{$field}_min", $min)
+               ->setParameter("{$field}_max", $max);
         }
     }
 
-    private function applySubTypesFilter(\Doctrine\ORM\QueryBuilder $qb, string $subType): void
+    private function applySubTypesFilter(QueryBuilder $qb, string $subType): void
     {
         $st = strtoupper(trim($subType));
         $qb->andWhere(
@@ -127,6 +179,177 @@ class CollectionCardViewRepository extends ServiceEntityRepository
         ->setParameter('st_start',  $st . ',%')
         ->setParameter('st_middle', '%,' . $st . ',%')
         ->setParameter('st_end',    '%,' . $st);
+    }
+
+    private function normalizeScalarStringFilter(array $filters, string $param): ?string
+    {
+        if (!array_key_exists($param, $filters)) {
+            return null;
+        }
+
+        $raw = $filters[$param];
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+
+        return $this->assertValidString($raw, $param, self::MAX_FILTER_STRING_LEN);
+    }
+
+    /** @return list<string> */
+    private function normalizeStringListFilter(array $filters, string $param): array
+    {
+        if (!array_key_exists($param, $filters)) {
+            return [];
+        }
+
+        $raw = $filters[$param];
+        if ($raw === null || $raw === '' || $raw === []) {
+            return [];
+        }
+
+        if (is_string($raw)) {
+            return [$this->assertValidString($raw, $param, self::MAX_LIST_ITEM_LEN)];
+        }
+
+        if (!is_array($raw)) {
+            throw new BadRequestHttpException(sprintf(
+                'Query parameter "%s" must be a string or an array of strings.',
+                $param,
+            ));
+        }
+
+        if (count($raw) > self::MAX_FILTER_LIST_ITEMS) {
+            throw new BadRequestHttpException(sprintf(
+                'Query parameter "%s" exceeds maximum of %d items.',
+                $param,
+                self::MAX_FILTER_LIST_ITEMS,
+            ));
+        }
+
+        $values = [];
+        foreach ($raw as $item) {
+            if (!is_string($item)) {
+                throw new BadRequestHttpException(sprintf(
+                    'Query parameter "%s" must contain only string values.',
+                    $param,
+                ));
+            }
+            if ($item === '') {
+                continue;
+            }
+            $values[] = $this->assertValidString($item, $param, self::MAX_LIST_ITEM_LEN);
+        }
+
+        return array_values(array_unique($values));
+    }
+
+    private function normalizeBooleanFilter(array $filters, string $param): ?bool
+    {
+        if (!array_key_exists($param, $filters)) {
+            return null;
+        }
+
+        $raw = $filters[$param];
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+
+        if (is_bool($raw)) {
+            return $raw;
+        }
+
+        if (is_int($raw) && ($raw === 0 || $raw === 1)) {
+            return (bool) $raw;
+        }
+
+        if (!is_string($raw)) {
+            throw new BadRequestHttpException(sprintf('Query parameter "%s" must be a boolean.', $param));
+        }
+
+        if (str_contains($raw, "\0") || !mb_check_encoding($raw, 'UTF-8')) {
+            throw new BadRequestHttpException(sprintf('Query parameter "%s" contains invalid characters.', $param));
+        }
+
+        $parsed = filter_var($raw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+        if ($parsed === null) {
+            throw new BadRequestHttpException(sprintf(
+                'Query parameter "%s" must be a valid boolean (true/false/1/0).',
+                $param,
+            ));
+        }
+
+        return $parsed;
+    }
+
+    private function assertValidString(mixed $value, string $param, int $maxLength): string
+    {
+        if (!is_string($value)) {
+            throw new BadRequestHttpException(sprintf('Query parameter "%s" must be a string.', $param));
+        }
+
+        if (str_contains($value, "\0") || !mb_check_encoding($value, 'UTF-8')) {
+            throw new BadRequestHttpException(sprintf('Query parameter "%s" contains invalid characters.', $param));
+        }
+
+        if (strlen($value) > $maxLength) {
+            throw new BadRequestHttpException(sprintf(
+                'Query parameter "%s" exceeds maximum length of %d bytes.',
+                $param,
+                $maxLength,
+            ));
+        }
+
+        return $value;
+    }
+
+    private function parseSmallInt(mixed $raw, string $param): int
+    {
+        if (is_int($raw)) {
+            if ($raw < self::SMALLINT_MIN || $raw > self::SMALLINT_MAX) {
+                throw new BadRequestHttpException(sprintf(
+                    'Query parameter "%s" is out of allowed integer range (%d..%d).',
+                    $param,
+                    self::SMALLINT_MIN,
+                    self::SMALLINT_MAX,
+                ));
+            }
+            return $raw;
+        }
+
+        if (!is_string($raw)) {
+            throw new BadRequestHttpException(sprintf('Query parameter "%s" must be an integer.', $param));
+        }
+
+        if (str_contains($raw, "\0")) {
+            throw new BadRequestHttpException(sprintf('Query parameter "%s" contains invalid characters.', $param));
+        }
+
+        $trimmed = trim($raw);
+        if (!preg_match('/^-?\d+$/D', $trimmed)) {
+            throw new BadRequestHttpException(sprintf('Query parameter "%s" must be a valid integer.', $param));
+        }
+
+        $unsigned = ltrim(ltrim($trimmed, '-'), '0');
+        if (strlen($unsigned) > 5) {
+            throw new BadRequestHttpException(sprintf(
+                'Query parameter "%s" is out of allowed integer range (%d..%d).',
+                $param,
+                self::SMALLINT_MIN,
+                self::SMALLINT_MAX,
+            ));
+        }
+
+        $value = (int) $trimmed;
+        if ($value < self::SMALLINT_MIN || $value > self::SMALLINT_MAX) {
+            throw new BadRequestHttpException(sprintf(
+                'Query parameter "%s" is out of allowed integer range (%d..%d).',
+                $param,
+                self::SMALLINT_MIN,
+                self::SMALLINT_MAX,
+            ));
+        }
+
+        return $value;
     }
 
     /**

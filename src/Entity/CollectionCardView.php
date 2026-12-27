@@ -17,6 +17,7 @@ use App\State\CollectionProcessor;
 use App\State\CollectionProvider;
 use Doctrine\ORM\Mapping as ORM;
 use Symfony\Component\Serializer\Attribute\Groups;
+use Symfony\Component\Serializer\Attribute\Ignore;
 use Symfony\Component\Validator\Constraints as Assert;
 
 #[ORM\Entity(repositoryClass: CollectionCardViewRepository::class)]
@@ -43,6 +44,7 @@ use Symfony\Component\Validator\Constraints as Assert;
             processor: CollectionProcessor::class,
             denormalizationContext: ['groups' => ['collection:write']],
             normalizationContext: ['groups' => ['collection:read']],
+            validationContext: ['groups' => ['Default', 'collection:write']],
         ),
         new Patch(
             uriTemplate: '/collection/{id}',
@@ -95,12 +97,13 @@ class CollectionCardView
     #[ORM\Column(length: 100)]
     #[Groups(['collection:read', 'collection:write'])]
     #[Assert\NotBlank(groups: ['collection:write'])]
+    #[Assert\Length(max: 100, groups: ['collection:write'])]
     #[Assert\Regex(
-        pattern: '/^ALT_[A-Z0-9]+_[A-Z0-9]+_[A-Z]+_\d+_[A-Z0-9]+(_\d+)?$/',
+        pattern: '/^ALT_[A-Z0-9]+_[A-Z0-9]+_[A-Z]+_\d+_[A-Z0-9]+(_\d+)?$/D',
         message: 'Invalid card reference format. Expected: ALT_CORE_B_AX_01_C',
         groups: ['collection:write'],
     )]
-    private string $cardReference;
+    private string $cardReference = '';
 
     #[ORM\Column(type: 'smallint', options: ['default' => 1])]
     #[Groups(['collection:read', 'collection:write', 'collection:patch'])]
@@ -205,6 +208,8 @@ class CollectionCardView
     public function getQuantity(): int { return $this->quantity; }
     public function setQuantity(int $quantity): self { $this->quantity = $quantity; return $this; }
 
+    public function getIsFoil(): bool { return $this->isFoil; }
+    #[Ignore]
     public function isFoil(): bool { return $this->isFoil; }
     public function setIsFoil(bool $isFoil): self { $this->isFoil = $isFoil; return $this; }
 
@@ -247,9 +252,13 @@ class CollectionCardView
     public function getSubTypes(): ?string { return $this->subTypes; }
     public function setSubTypes(?string $subTypes): self { $this->subTypes = $subTypes; return $this; }
 
+    public function getIsBanned(): bool { return $this->isBanned; }
+    #[Ignore]
     public function isBanned(): bool { return $this->isBanned; }
     public function setIsBanned(bool $isBanned): self { $this->isBanned = $isBanned; return $this; }
 
+    public function getIsSuspended(): bool { return $this->isSuspended; }
+    #[Ignore]
     public function isSuspended(): bool { return $this->isSuspended; }
     public function setIsSuspended(bool $isSuspended): self { $this->isSuspended = $isSuspended; return $this; }
 

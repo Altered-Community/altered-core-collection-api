@@ -99,4 +99,21 @@ class CollectionPlaysetControllerTest extends TestCase
         $data = json_decode($response->getContent(), true);
         $this->assertStringContainsString('UNIQUE', $data['error']);
     }
+
+    public function testRejectsScalarOrNestedOrNullByteRarityWith400(): void
+    {
+        $this->playsetService->expects($this->never())->method('computePlayset');
+
+        $badRequests = [
+            Request::create('/api/collection/playset?rarity=COMMON'),
+            Request::create('/api/collection/playset?rarity[0][]=COMMON'),
+            new Request(['rarity' => ["COMMON\0"]]),
+            new Request(['rarity' => array_fill(0, 21, 'COMMON')]),
+        ];
+
+        foreach ($badRequests as $request) {
+            $response = $this->controller->__invoke($request);
+            $this->assertSame(Response::HTTP_BAD_REQUEST, $response->getStatusCode());
+        }
+    }
 }

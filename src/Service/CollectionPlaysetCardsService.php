@@ -119,7 +119,10 @@ class CollectionPlaysetCardsService
         }
 
         $totalItems = count($matching);
-        $items      = array_slice($matching, ($page - 1) * $itemsPerPage, $itemsPerPage);
+        $totalPages = (int) ceil($totalItems / $itemsPerPage);
+        $items      = $page > max(1, $totalPages)
+            ? []
+            : array_slice($matching, ($page - 1) * $itemsPerPage, $itemsPerPage);
 
         return [
             'summary' => [
@@ -132,7 +135,7 @@ class CollectionPlaysetCardsService
             'page'         => $page,
             'itemsPerPage' => $itemsPerPage,
             'totalItems'   => $totalItems,
-            'totalPages'   => (int) ceil($totalItems / $itemsPerPage),
+            'totalPages'   => $totalPages,
         ];
     }
 
@@ -329,7 +332,7 @@ class CollectionPlaysetCardsService
                 continue;
             }
             $name = $this->localize($card['name'], $locale);
-            if ($nameFilter !== null && $nameFilter !== '' && ($name === null || stripos($name, $nameFilter) === false)) {
+            if ($nameFilter !== null && $nameFilter !== '' && ($name === null || mb_stripos($name, $nameFilter, 0, 'UTF-8') === false)) {
                 continue;
             }
 

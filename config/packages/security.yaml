@@ -13,13 +13,17 @@ security:
         api:
             pattern: ^/api
             stateless: true
+            entry_point: App\Security\KeycloakAuthenticator
+            access_denied_handler: App\Security\ApiAccessDeniedHandler
             custom_authenticators:
                 - App\Security\KeycloakAuthenticator
 
     access_control:
         - { path: ^/api/dev/auth, roles: PUBLIC_ACCESS }
         - { path: ^/api/docs,     roles: PUBLIC_ACCESS }
-        - { path: ^/api,          roles: ROLE_USER }
+        - { path: ^/api,          roles: ROLE_SCOPE_READ_COLLECTION, methods: [GET, HEAD] }
+        - { path: ^/api,          roles: ROLE_SCOPE_WRITE_COLLECTION, methods: [POST, PUT, PATCH, DELETE] }
+        - { path: ^/api,          roles: ROLE_SCOPE_READ_COLLECTION }
 
 when@test:
     security:

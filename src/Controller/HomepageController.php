@@ -12,10 +12,8 @@ class HomepageController extends AbstractController
     #[Route('/', name: 'homepage')]
     public function index(Request $request): Response
     {
-        $locale = $request->query->get('locale', 'fr');
-        if (!in_array($locale, ['fr', 'en'], true)) {
-            $locale = 'fr';
-        }
+        $rawLocale = $request->query->all()['locale'] ?? 'fr';
+        $locale    = is_string($rawLocale) && in_array($rawLocale, ['fr', 'en'], true) ? $rawLocale : 'fr';
         $request->setLocale($locale);
 
         return $this->render('homepage/index.html.twig', [

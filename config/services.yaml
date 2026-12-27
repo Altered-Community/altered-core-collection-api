@@ -20,13 +20,18 @@ services:
             $keycloakRealm: '%keycloak_realm%'
             $appSecret: '%env(APP_SECRET)%'
             $devAuthEnabled: '%env(bool:DEV_AUTH_ENABLED)%'
+            $appEnv: '%kernel.environment%'
+            $keycloakIssuer: '%env(string:KEYCLOAK_ISSUER)%'
 
-    App\Security\KeycloakAuthenticator: ~
+    App\Security\KeycloakAuthenticator:
+        arguments:
+            $trustedWriteClients: '%env(string:KEYCLOAK_TRUSTED_WRITE_CLIENTS)%'
 
     App\Controller\DevAuthController:
         arguments:
             $appSecret: '%env(APP_SECRET)%'
             $devAuthEnabled: '%env(bool:DEV_AUTH_ENABLED)%'
+            $appEnv: '%kernel.environment%'
 
     App\Client\AlteredCoreClient:
         arguments:

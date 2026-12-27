@@ -8,7 +8,7 @@ use Symfony\Component\Validator\Constraints as Assert;
 
 #[ORM\Entity(repositoryClass: CollectionCardRepository::class)]
 #[ORM\Table(name: 'collection_card')]
-#[ORM\UniqueConstraint(name: 'uq_user_card', fields: ['user', 'cardReference'])]
+#[ORM\UniqueConstraint(name: 'uq_user_card', fields: ['user', 'cardReference', 'isFoil'])]
 #[ORM\Index(name: 'idx_collection_user', fields: ['user'])]
 class CollectionCard
 {
@@ -23,11 +23,12 @@ class CollectionCard
 
     #[ORM\Column(length: 100)]
     #[Assert\NotBlank]
+    #[Assert\Length(max: 100)]
     #[Assert\Regex(
-        pattern: '/^ALT_[A-Z0-9]+_[A-Z0-9]+_[A-Z]+_\d+_[A-Z0-9]+(_\d+)?$/',
+        pattern: '/^ALT_[A-Z0-9]+_[A-Z0-9]+_[A-Z]+_\d+_[A-Z0-9]+(_\d+)?$/D',
         message: 'Invalid card reference format. Expected: ALT_CORE_B_AX_01_C',
     )]
-    private string $cardReference;
+    private string $cardReference = '';
 
     #[ORM\Column(type: 'smallint', options: ['default' => 1])]
     #[Assert\Range(min: 0, max: 99)]

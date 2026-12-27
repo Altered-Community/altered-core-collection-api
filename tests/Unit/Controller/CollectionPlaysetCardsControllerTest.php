@@ -99,4 +99,39 @@ class CollectionPlaysetCardsControllerTest extends TestCase
         $this->assertSame(Response::HTTP_BAD_REQUEST, $response->getStatusCode());
         $this->assertStringContainsString('99', json_decode($response->getContent(), true)['error']);
     }
+
+    public function testRejectsMalformedArrayScalarNullByteAndOverflowQueryParamsWith400(): void
+    {
+        $this->service->expects($this->never())->method('listCards');
+
+        $badQueries = [
+            'rarity=COMMON',
+            'rarity[0][]=COMMON',
+            'copies=0',
+            'copies[0][]=0',
+            'cardSet=CORE',
+            'cardSet[0][]=CORE',
+            'faction=AX',
+            'cardType=CHARACTER',
+            'name[]=ira',
+            'locale[]=en',
+            'locale=../../etc',
+            'page[]=1',
+            'page=0',
+            'page=-1',
+            'page=abc',
+            'page=99999999999999999999',
+            'itemsPerPage[]=30',
+            'itemsPerPage=0',
+            'itemsPerPage=2147483648',
+        ];
+
+        foreach ($badQueries as $qs) {
+            $response = $this->controller->__invoke($this->request($qs));
+            $this->assertSame(Response::HTTP_BAD_REQUEST, $response->getStatusCode(), "Expected 400 for query: {$qs}");
+        }
+
+        $nullByteReq = new Request(['name' => "ira\0"]);
+        $this->assertSame(Response::HTTP_BAD_REQUEST, $this->controller->__invoke($nullByteReq)->getStatusCode());
+    }
 }
