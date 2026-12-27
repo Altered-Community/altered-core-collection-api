@@ -11,10 +11,13 @@ use App\Entity\CollectionCard;
 use App\Entity\CollectionCardView;
 use App\Entity\User;
 use App\Repository\CollectionCardRepository;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\EntityNotFoundException;
 use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\Validator\ConstraintViolation;
 use Symfony\Component\Validator\ConstraintViolationList;
 
@@ -33,10 +36,14 @@ class CollectionProcessor implements ProcessorInterface
         /** @var CollectionCardView $data */
 
         if ($operation instanceof Delete) {
-            $collectionCard = $data->getCollectionCard();
-            $this->em->remove($data);
-            $this->em->remove($collectionCard);
-            $this->em->flush();
+            try {
+                $collectionCard = $data->getCollectionCard();
+                $this->em->remove($data);
+                $this->em->remove($collectionCard);
+                $this->em->flush();
+            } catch (EntityNotFoundException $e) {
+                throw new NotFoundHttpException('Collection entry not found.', $e);
+            }
             return null;
         }
 
@@ -46,7 +53,7 @@ class CollectionProcessor implements ProcessorInterface
         $isNew  = $data->getId() === null;
 
         if ($isNew) {
-            $this->guardDuplicate($data->getCardReference(), $user);
+            $this->guardDuplicate($data->getCardReference(), $user, $data->isFoil());
 
             // Create write model
             $collectionCard = new CollectionCard();
@@ -55,7 +62,11 @@ class CollectionProcessor implements ProcessorInterface
             $collectionCard->setQuantity($data->getQuantity());
             $collectionCard->setIsFoil($data->isFoil());
             $this->em->persist($collectionCard);
-            $this->em->flush(); // get auto-generated ID
+            try {
+                $this->em->flush(); // get auto-generated ID
+            } catch (UniqueConstraintViolationException $e) {
+                throw $this->duplicateViolationException($data->getCardReference(), $e);
+            }
 
             // Fetch card metadata from altered-core and populate the view
             $cardData = $this->alteredCoreClient->getCardsByReferences([$data->getCardReference()], $locale);
@@ -64,15 +75,28 @@ class CollectionProcessor implements ProcessorInterface
             $data->setUser($this->em->getReference(User::class, $user->getId()));
         } else {
             // PATCH — sync quantity / isFoil to write model
-            $collectionCard = $data->getCollectionCard();
-            $collectionCard->setQuantity($data->getQuantity());
-            $collectionCard->setIsFoil($data->isFoil());
-            $collectionCard->setUpdatedAt(new \DateTimeImmutable());
-            $data->setUpdatedAt(new \DateTimeImmutable());
+            try {
+                $collectionCard = $data->getCollectionCard();
+                if ($collectionCard->isFoil() !== $data->isFoil()) {
+                    $this->guardDuplicate($data->getCardReference(), $user, $data->isFoil());
+                }
+                $collectionCard->setQuantity($data->getQuantity());
+                $collectionCard->setIsFoil($data->isFoil());
+                $collectionCard->setUpdatedAt(new \DateTimeImmutable());
+                $data->setUpdatedAt(new \DateTimeImmutable());
+            } catch (EntityNotFoundException $e) {
+                throw new NotFoundHttpException('Collection entry not found.', $e);
+            }
         }
 
         $this->em->persist($data);
-        $this->em->flush();
+        try {
+            $this->em->flush();
+        } catch (EntityNotFoundException $e) {
+            throw new NotFoundHttpException('Collection entry not found.', $e);
+        } catch (UniqueConstraintViolationException $e) {
+            throw $this->duplicateViolationException($data->getCardReference(), $e);
+        }
 
         return $data;
     }
@@ -101,16 +125,21 @@ class CollectionProcessor implements ProcessorInterface
         return $locale;
     }
 
-    private function guardDuplicate(string $cardReference, User $user): void
+    private function guardDuplicate(string $cardReference, User $user, bool $isFoil): void
     {
-        if ($this->cardRepository->findOneByReferenceAndUser($cardReference, $user)) {
-            $violations = new ConstraintViolationList();
-            $violations->add(new ConstraintViolation(
-                'This card is already in your collection.',
-                'This card is already in your collection.',
-                [], null, 'cardReference', $cardReference,
-            ));
-            throw new ValidationException($violations);
+        if ($this->cardRepository->findOneByReferenceAndUser($cardReference, $user, $isFoil)) {
+            throw $this->duplicateViolationException($cardReference);
         }
+    }
+
+    private function duplicateViolationException(string $cardReference, ?\Throwable $previous = null): ValidationException
+    {
+        $violations = new ConstraintViolationList();
+        $violations->add(new ConstraintViolation(
+            'This card is already in your collection.',
+            'This card is already in your collection.',
+            [], null, 'cardReference', $cardReference,
+        ));
+        return new ValidationException($violations, 0, $previous);
     }
 }

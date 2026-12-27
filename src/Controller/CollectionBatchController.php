@@ -8,7 +8,10 @@ use App\Entity\CollectionCardView;
 use App\Entity\User;
 use App\Repository\CollectionCardRepository;
 use App\Repository\CollectionCardViewRepository;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use Doctrine\DBAL\Platforms\PostgreSQLPlatform;
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\EntityNotFoundException;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -92,62 +95,96 @@ class CollectionBatchController extends AbstractController
         /** @var User $user */
         $user = $this->security->getUser();
 
-        $inputRefs    = array_values(array_unique(array_column($cards, 'cardReference')));
-        $existing     = $this->cardRepository->findByReferencesAndUser($inputRefs, $user);
-        $existingRefs = array_map(fn(CollectionCard $c) => $c->getCardReference(), $existing);
+        $connection = $this->em->getConnection();
+        $connection->beginTransaction();
 
-        // Deduplicate within the same batch as well so duplicate refs cannot hit uq_user_card.
-        $seenRefs = array_flip($existingRefs);
-        $toCreate = [];
-        $skipped  = $existingRefs;
-        foreach ($cards as $card) {
-            $ref = $card['cardReference'];
-            if (isset($seenRefs[$ref])) {
-                if (!in_array($ref, $skipped, true)) {
-                    $skipped[] = $ref;
-                }
-                continue;
+        try {
+            if ($connection->getDatabasePlatform() instanceof PostgreSQLPlatform) {
+                $connection->executeStatement(
+                    "SELECT pg_advisory_xact_lock(hashtext('collection_batch'), hashtext(:userKey))",
+                    ['userKey' => (string) $user->getId()],
+                );
             }
-            $seenRefs[$ref] = true;
-            $toCreate[]     = $card;
-        }
 
-        if (empty($toCreate)) {
-            return new JsonResponse(['created' => [], 'skipped' => $skipped]);
-        }
+            $inputRefs = array_values(array_unique(array_column($cards, 'cardReference')));
+            $existing  = $this->cardRepository->findByReferencesAndUser($inputRefs, $user);
 
-        // Fetch all metadata in one API call
-        $newRefs = array_column($toCreate, 'cardReference');
-        $apiData = $this->alteredCoreClient->getCardsByReferences($newRefs, $locale);
+            // Key by (cardReference, isFoil) so foil and non-foil copies coexist cleanly,
+            // and deduplicate within the same batch so duplicate entries cannot hit uq_user_card.
+            $seenKeys = [];
+            foreach ($existing as $existingCard) {
+                $seenKeys[self::entryKey($existingCard->getCardReference(), $existingCard->isFoil())] = true;
+            }
 
-        // Persist write models first to get auto-increment IDs
-        $collectionCards = [];
-        foreach ($toCreate as $input) {
-            $card = new CollectionCard();
-            $card->setUser($this->em->getReference(User::class, $user->getId()));
-            $card->setCardReference($input['cardReference']);
-            $card->setQuantity($input['quantity'] ?? 1);
-            $card->setIsFoil($input['isFoil'] ?? false);
-            $this->em->persist($card);
-            $collectionCards[$input['cardReference']] = $card;
-        }
-        $this->em->flush();
+            $toCreate = [];
+            $skipped  = [];
+            foreach ($cards as $card) {
+                $ref    = $card['cardReference'];
+                $isFoil = (bool) ($card['isFoil'] ?? false);
+                $key    = self::entryKey($ref, $isFoil);
 
-        // Persist read models
-        $views = [];
-        foreach ($toCreate as $input) {
-            $ref  = $input['cardReference'];
-            $view = new CollectionCardView();
-            $view->setCardReference($ref);
-            $view->setQuantity($input['quantity'] ?? 1);
-            $view->setIsFoil($input['isFoil'] ?? false);
-            $view->fillFromApiData($apiData[$ref] ?? [], $locale);
-            $view->setCollectionCard($collectionCards[$ref]);
-            $view->setUser($this->em->getReference(User::class, $user->getId()));
-            $this->em->persist($view);
-            $views[] = $view;
+                if (isset($seenKeys[$key])) {
+                    if (!in_array($ref, $skipped, true)) {
+                        $skipped[] = $ref;
+                    }
+                    continue;
+                }
+                $seenKeys[$key] = true;
+                $toCreate[]     = $card;
+            }
+
+            if (empty($toCreate)) {
+                $connection->commit();
+                return new JsonResponse(['created' => [], 'skipped' => $skipped]);
+            }
+
+            // Fetch all metadata in one API call
+            $newRefs = array_values(array_unique(array_column($toCreate, 'cardReference')));
+            $apiData = $this->alteredCoreClient->getCardsByReferences($newRefs, $locale);
+
+            // Persist write models first to get auto-increment IDs
+            $collectionCards = [];
+            foreach ($toCreate as $input) {
+                $ref    = $input['cardReference'];
+                $isFoil = (bool) ($input['isFoil'] ?? false);
+                $key    = self::entryKey($ref, $isFoil);
+
+                $card = new CollectionCard();
+                $card->setUser($this->em->getReference(User::class, $user->getId()));
+                $card->setCardReference($ref);
+                $card->setQuantity($input['quantity'] ?? 1);
+                $card->setIsFoil($isFoil);
+                $this->em->persist($card);
+                $collectionCards[$key] = $card;
+            }
+            $this->em->flush();
+
+            // Persist read models
+            $views = [];
+            foreach ($toCreate as $input) {
+                $ref    = $input['cardReference'];
+                $isFoil = (bool) ($input['isFoil'] ?? false);
+                $key    = self::entryKey($ref, $isFoil);
+
+                $view = new CollectionCardView();
+                $view->setCardReference($ref);
+                $view->setQuantity($input['quantity'] ?? 1);
+                $view->setIsFoil($isFoil);
+                $view->fillFromApiData($apiData[$ref] ?? [], $locale);
+                $view->setCollectionCard($collectionCards[$key]);
+                $view->setUser($this->em->getReference(User::class, $user->getId()));
+                $this->em->persist($view);
+                $views[] = $view;
+            }
+            $this->em->flush();
+
+            $connection->commit();
+        } catch (\Throwable $e) {
+            if ($connection->isTransactionActive()) {
+                $connection->rollBack();
+            }
+            throw $e;
         }
-        $this->em->flush();
 
         $json = $this->serializer->serialize(
             ['created' => $views, 'skipped' => $skipped],
@@ -219,24 +256,34 @@ class CollectionBatchController extends AbstractController
                 continue;
             }
 
-            $card = $view->getCollectionCard();
+            try {
+                $card = $view->getCollectionCard();
 
-            if (isset($update['quantity'])) {
-                $view->setQuantity($update['quantity']);
-                $card->setQuantity($update['quantity']);
-            }
-            if (isset($update['isFoil'])) {
-                $view->setIsFoil($update['isFoil']);
-                $card->setIsFoil($update['isFoil']);
-            }
+                if (isset($update['quantity'])) {
+                    $view->setQuantity($update['quantity']);
+                    $card->setQuantity($update['quantity']);
+                }
+                if (isset($update['isFoil'])) {
+                    $view->setIsFoil($update['isFoil']);
+                    $card->setIsFoil($update['isFoil']);
+                }
 
-            $view->setUpdatedAt($now);
-            $card->setUpdatedAt($now);
-            $updatedCount++;
+                $view->setUpdatedAt($now);
+                $card->setUpdatedAt($now);
+                $updatedCount++;
+            } catch (EntityNotFoundException) {
+                continue;
+            }
         }
 
         if ($updatedCount > 0) {
-            $this->em->flush();
+            try {
+                $this->em->flush();
+            } catch (UniqueConstraintViolationException) {
+                return $this->error('This card is already in your collection.', null, Response::HTTP_UNPROCESSABLE_ENTITY);
+            } catch (EntityNotFoundException) {
+                return new JsonResponse(['updated' => 0]);
+            }
         }
 
         return new JsonResponse(['updated' => $updatedCount]);
@@ -281,16 +328,32 @@ class CollectionBatchController extends AbstractController
         $user  = $this->security->getUser();
         $views = $this->viewRepository->findByIdsAndUser($ids, $user);
 
+        $deletedCount = 0;
         foreach ($views as $view) {
-            $this->em->remove($view);
-            $this->em->remove($view->getCollectionCard());
+            try {
+                $card = $view->getCollectionCard();
+                $this->em->remove($view);
+                $this->em->remove($card);
+                $deletedCount++;
+            } catch (EntityNotFoundException) {
+                continue;
+            }
         }
 
-        if (!empty($views)) {
-            $this->em->flush();
+        if ($deletedCount > 0) {
+            try {
+                $this->em->flush();
+            } catch (EntityNotFoundException) {
+                return new JsonResponse(['deleted' => 0]);
+            }
         }
 
-        return new JsonResponse(['deleted' => count($views)]);
+        return new JsonResponse(['deleted' => $deletedCount]);
+    }
+
+    private static function entryKey(string $cardReference, bool $isFoil): string
+    {
+        return $cardReference . '|' . ($isFoil ? '1' : '0');
     }
 
     private function extractLocale(Request $request): string|JsonResponse

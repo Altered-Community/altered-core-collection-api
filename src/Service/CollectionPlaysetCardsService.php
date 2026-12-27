@@ -332,7 +332,7 @@ class CollectionPlaysetCardsService
                 continue;
             }
             $name = $this->localize($card['name'], $locale);
-            if ($nameFilter !== null && $nameFilter !== '' && ($name === null || stripos($name, $nameFilter) === false)) {
+            if ($nameFilter !== null && $nameFilter !== '' && ($name === null || mb_stripos($name, $nameFilter, 0, 'UTF-8') === false)) {
                 continue;
             }
 

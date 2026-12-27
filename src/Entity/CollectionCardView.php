@@ -17,6 +17,7 @@ use App\State\CollectionProcessor;
 use App\State\CollectionProvider;
 use Doctrine\ORM\Mapping as ORM;
 use Symfony\Component\Serializer\Attribute\Groups;
+use Symfony\Component\Serializer\Attribute\Ignore;
 use Symfony\Component\Validator\Constraints as Assert;
 
 #[ORM\Entity(repositoryClass: CollectionCardViewRepository::class)]
@@ -207,6 +208,8 @@ class CollectionCardView
     public function getQuantity(): int { return $this->quantity; }
     public function setQuantity(int $quantity): self { $this->quantity = $quantity; return $this; }
 
+    public function getIsFoil(): bool { return $this->isFoil; }
+    #[Ignore]
     public function isFoil(): bool { return $this->isFoil; }
     public function setIsFoil(bool $isFoil): self { $this->isFoil = $isFoil; return $this; }
 
@@ -249,9 +252,13 @@ class CollectionCardView
     public function getSubTypes(): ?string { return $this->subTypes; }
     public function setSubTypes(?string $subTypes): self { $this->subTypes = $subTypes; return $this; }
 
+    public function getIsBanned(): bool { return $this->isBanned; }
+    #[Ignore]
     public function isBanned(): bool { return $this->isBanned; }
     public function setIsBanned(bool $isBanned): self { $this->isBanned = $isBanned; return $this; }
 
+    public function getIsSuspended(): bool { return $this->isSuspended; }
+    #[Ignore]
     public function isSuspended(): bool { return $this->isSuspended; }
     public function setIsSuspended(bool $isSuspended): self { $this->isSuspended = $isSuspended; return $this; }
 

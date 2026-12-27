@@ -4,6 +4,13 @@ namespace App\Tests\Unit\Entity;
 
 use App\Entity\CollectionCardView;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
+use Symfony\Component\Serializer\Encoder\JsonEncoder;
+use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
+use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
+use Symfony\Component\Serializer\Normalizer\DateTimeNormalizer;
+use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
+use Symfony\Component\Serializer\Serializer;
 
 class CollectionCardViewTest extends TestCase
 {
@@ -107,5 +114,65 @@ class CollectionCardViewTest extends TestCase
         $this->assertNull($this->view->getId());
         $this->assertInstanceOf(\DateTimeImmutable::class, $this->view->getCreatedAt());
         $this->assertNull($this->view->getUpdatedAt());
+    }
+
+    private function createSerializer(): Serializer
+    {
+        $metadataFactory = new ClassMetadataFactory(new AttributeLoader());
+        $normalizer      = new ObjectNormalizer(
+            classMetadataFactory: $metadataFactory,
+            propertyTypeExtractor: new ReflectionExtractor(),
+        );
+
+        return new Serializer([new DateTimeNormalizer(), $normalizer], [new JsonEncoder()]);
+    }
+
+    public function testSerializerIncludesIsFoilIsBannedIsSuspendedAndOmitsShortAliases(): void
+    {
+        $this->view->setCardReference('ALT_CORE_B_AX_01_C');
+        $this->view->setQuantity(2);
+        $this->view->setIsFoil(true);
+        $this->view->setIsBanned(true);
+        $this->view->setIsSuspended(false);
+
+        $json = $this->createSerializer()->serialize($this->view, 'json', ['groups' => ['collection:read']]);
+        $data = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+
+        $this->assertArrayHasKey('isFoil', $data);
+        $this->assertArrayHasKey('isBanned', $data);
+        $this->assertArrayHasKey('isSuspended', $data);
+        $this->assertTrue($data['isFoil']);
+        $this->assertTrue($data['isBanned']);
+        $this->assertFalse($data['isSuspended']);
+
+        $this->assertArrayNotHasKey('foil', $data);
+        $this->assertArrayNotHasKey('banned', $data);
+        $this->assertArrayNotHasKey('suspended', $data);
+    }
+
+    public function testDeserializerPopulatesIsFoilInWriteAndPatchGroups(): void
+    {
+        $serializer = $this->createSerializer();
+
+        /** @var CollectionCardView $created */
+        $created = $serializer->deserialize(
+            json_encode(['cardReference' => 'ALT_CORE_B_AX_01_C', 'quantity' => 3, 'isFoil' => true], JSON_THROW_ON_ERROR),
+            CollectionCardView::class,
+            'json',
+            ['groups' => ['collection:write']],
+        );
+        $this->assertTrue($created->isFoil());
+        $this->assertTrue($created->getIsFoil());
+        $this->assertSame(3, $created->getQuantity());
+
+        /** @var CollectionCardView $patched */
+        $patched = $serializer->deserialize(
+            json_encode(['quantity' => 5, 'isFoil' => true], JSON_THROW_ON_ERROR),
+            CollectionCardView::class,
+            'json',
+            ['groups' => ['collection:patch']],
+        );
+        $this->assertTrue($patched->isFoil());
+        $this->assertSame(5, $patched->getQuantity());
     }
 }

@@ -8,7 +8,7 @@ use Symfony\Component\Validator\Constraints as Assert;
 
 #[ORM\Entity(repositoryClass: CollectionCardRepository::class)]
 #[ORM\Table(name: 'collection_card')]
-#[ORM\UniqueConstraint(name: 'uq_user_card', fields: ['user', 'cardReference'])]
+#[ORM\UniqueConstraint(name: 'uq_user_card', fields: ['user', 'cardReference', 'isFoil'])]
 #[ORM\Index(name: 'idx_collection_user', fields: ['user'])]
 class CollectionCard
 {

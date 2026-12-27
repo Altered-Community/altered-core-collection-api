@@ -9,7 +9,10 @@ use App\Entity\CollectionCardView;
 use App\Entity\User;
 use App\Repository\CollectionCardRepository;
 use App\Repository\CollectionCardViewRepository;
+use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Platforms\PostgreSQLPlatform;
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\EntityNotFoundException;
 use PHPUnit\Framework\TestCase;
 use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\HttpFoundation\Request;
@@ -400,5 +403,161 @@ class CollectionBatchControllerTest extends TestCase
             $response = $this->controller->bulkDelete($this->deleteRequest(['ids' => $badIds]));
             $this->assertSame(Response::HTTP_UNPROCESSABLE_ENTITY, $response->getStatusCode());
         }
+    }
+
+    public function testImportAllowsBothFoilAndNonFoilOfSameCardInSameBatch(): void
+    {
+        $ref = 'ALT_CORE_B_AX_01_C';
+
+        $this->cardRepository->method('findByReferencesAndUser')->willReturn([]);
+        $this->alteredCoreClient->expects($this->once())
+            ->method('getCardsByReferences')
+            ->with([$ref], 'fr')
+            ->willReturn([]);
+        $this->em->expects($this->exactly(2))->method('flush');
+        $this->serializer->expects($this->once())
+            ->method('serialize')
+            ->with($this->callback(function (array $payload) use ($ref): bool {
+                if (count($payload['created']) !== 2 || $payload['skipped'] !== []) {
+                    return false;
+                }
+                /** @var CollectionCardView $v0 */
+                $v0 = $payload['created'][0];
+                /** @var CollectionCardView $v1 */
+                $v1 = $payload['created'][1];
+
+                return $v0->getCardReference() === $ref
+                    && $v1->getCardReference() === $ref
+                    && $v0->isFoil() === false
+                    && $v1->isFoil() === true
+                    && $v0->getCollectionCard() !== $v1->getCollectionCard();
+            }), 'json', ['groups' => ['collection:read']])
+            ->willReturn('{"created":[{},{}],"skipped":[]}');
+
+        $response = $this->controller->import($this->postRequest([
+            'cards' => [
+                ['cardReference' => $ref, 'quantity' => 2, 'isFoil' => false],
+                ['cardReference' => $ref, 'quantity' => 1, 'isFoil' => true],
+            ],
+        ]));
+
+        $this->assertSame(Response::HTTP_CREATED, $response->getStatusCode());
+    }
+
+    public function testImportAllowsNonFoilWhenFoilAlreadyExistsWithoutSkipping(): void
+    {
+        $ref          = 'ALT_CORE_B_AX_01_C';
+        $existingFoil = (new CollectionCard())->setCardReference($ref)->setIsFoil(true);
+
+        $this->cardRepository->method('findByReferencesAndUser')->willReturn([$existingFoil]);
+        $this->alteredCoreClient->expects($this->once())
+            ->method('getCardsByReferences')
+            ->with([$ref], 'fr')
+            ->willReturn([]);
+        $this->em->expects($this->exactly(2))->method('flush');
+        $this->serializer->expects($this->once())
+            ->method('serialize')
+            ->with($this->callback(function (array $payload): bool {
+                return count($payload['created']) === 1
+                    && $payload['created'][0]->isFoil() === false
+                    && $payload['skipped'] === [];
+            }), 'json', ['groups' => ['collection:read']])
+            ->willReturn('{"created":[{}],"skipped":[]}');
+
+        $response = $this->controller->import($this->postRequest([
+            'cards' => [['cardReference' => $ref, 'quantity' => 1, 'isFoil' => false]],
+        ]));
+
+        $this->assertSame(Response::HTTP_CREATED, $response->getStatusCode());
+    }
+
+    public function testImportUsesTransactionAndPostgresAdvisoryLock(): void
+    {
+        $ref        = 'ALT_CORE_B_AX_01_C';
+        $connection = $this->createMock(Connection::class);
+        $connection->method('getDatabasePlatform')->willReturn(new PostgreSQLPlatform());
+        $connection->expects($this->once())->method('beginTransaction');
+        $connection->expects($this->once())
+            ->method('executeStatement')
+            ->with(
+                $this->stringContains('pg_advisory_xact_lock'),
+                $this->arrayHasKey('userKey'),
+            );
+        $connection->expects($this->once())->method('commit');
+        $connection->expects($this->never())->method('rollBack');
+
+        $em = $this->createMock(EntityManagerInterface::class);
+        $em->method('getConnection')->willReturn($connection);
+        $em->method('getReference')->willReturn($this->user);
+
+        $controller = new CollectionBatchController(
+            $em,
+            $this->security,
+            $this->alteredCoreClient,
+            $this->cardRepository,
+            $this->viewRepository,
+            $this->serializer,
+        );
+
+        $this->cardRepository->method('findByReferencesAndUser')->willReturn([]);
+        $this->alteredCoreClient->method('getCardsByReferences')->willReturn([]);
+        $this->serializer->method('serialize')->willReturn('{"created":[{}],"skipped":[]}');
+
+        $response = $controller->import($this->postRequest([
+            'cards' => [['cardReference' => $ref, 'quantity' => 1, 'isFoil' => false]],
+        ]));
+
+        $this->assertSame(Response::HTTP_CREATED, $response->getStatusCode());
+    }
+
+    public function testImportRollsBackTransactionOnException(): void
+    {
+        $connection = $this->createMock(Connection::class);
+        $connection->method('getDatabasePlatform')->willReturn(new PostgreSQLPlatform());
+        $connection->expects($this->once())->method('beginTransaction');
+        $connection->method('isTransactionActive')->willReturn(true);
+        $connection->expects($this->once())->method('rollBack');
+        $connection->expects($this->never())->method('commit');
+
+        $em = $this->createMock(EntityManagerInterface::class);
+        $em->method('getConnection')->willReturn($connection);
+
+        $controller = new CollectionBatchController(
+            $em,
+            $this->security,
+            $this->alteredCoreClient,
+            $this->cardRepository,
+            $this->viewRepository,
+            $this->serializer,
+        );
+
+        $this->cardRepository->method('findByReferencesAndUser')->willReturn([]);
+        $this->alteredCoreClient->method('getCardsByReferences')->willThrowException(new \RuntimeException('upstream failed'));
+
+        $this->expectException(\RuntimeException::class);
+
+        $controller->import($this->postRequest([
+            'cards' => [['cardReference' => 'ALT_CORE_B_AX_01_C', 'quantity' => 1, 'isFoil' => false]],
+        ]));
+    }
+
+    public function testBulkUpdateAndDeleteHandleConcurrentEntityNotFoundCleanly(): void
+    {
+        $missing = EntityNotFoundException::fromClassNameAndIdentifier(CollectionCard::class, ['id' => '1']);
+        $view    = $this->createMock(CollectionCardView::class);
+        $view->method('getId')->willReturn(1);
+        $view->method('getCollectionCard')->willThrowException($missing);
+
+        $this->viewRepository->method('findByIdsAndUser')->willReturn([$view]);
+
+        $patchRes = $this->controller->bulkUpdate($this->patchRequest([
+            'updates' => [['id' => 1, 'quantity' => 3]],
+        ]));
+        $this->assertSame(Response::HTTP_OK, $patchRes->getStatusCode());
+        $this->assertSame(0, json_decode($patchRes->getContent(), true)['updated']);
+
+        $deleteRes = $this->controller->bulkDelete($this->deleteRequest(['ids' => [1]]));
+        $this->assertSame(Response::HTTP_OK, $deleteRes->getStatusCode());
+        $this->assertSame(0, json_decode($deleteRes->getContent(), true)['deleted']);
     }
 }
