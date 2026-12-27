@@ -23,11 +23,12 @@ class CollectionCard
 
     #[ORM\Column(length: 100)]
     #[Assert\NotBlank]
+    #[Assert\Length(max: 100)]
     #[Assert\Regex(
-        pattern: '/^ALT_[A-Z0-9]+_[A-Z0-9]+_[A-Z]+_\d+_[A-Z0-9]+(_\d+)?$/',
+        pattern: '/^ALT_[A-Z0-9]+_[A-Z0-9]+_[A-Z]+_\d+_[A-Z0-9]+(_\d+)?$/D',
         message: 'Invalid card reference format. Expected: ALT_CORE_B_AX_01_C',
     )]
-    private string $cardReference;
+    private string $cardReference = '';
 
     #[ORM\Column(type: 'smallint', options: ['default' => 1])]
     #[Assert\Range(min: 0, max: 99)]

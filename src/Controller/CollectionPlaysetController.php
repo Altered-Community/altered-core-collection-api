@@ -13,6 +13,8 @@ use Symfony\Component\Routing\Attribute\Route;
 
 class CollectionPlaysetController extends AbstractController
 {
+    private const MAX_RARITY_ITEMS = 20;
+
     public function __construct(
         private readonly Security                 $security,
         private readonly CollectionPlaysetService $playsetService,
@@ -37,23 +39,49 @@ class CollectionPlaysetController extends AbstractController
         /** @var User $user */
         $user = $this->security->getUser();
 
-        $rarities = $request->query->all('rarity');
-        if ($rarities === []) {
-            $rarities = null;
-        } else {
-            $rarities = array_values(array_unique($rarities));
-            $invalid  = array_diff($rarities, CollectionPlaysetService::RARITIES);
-            if ($invalid !== []) {
+        $query    = $request->query->all();
+        $rarities = null;
+
+        if (array_key_exists('rarity', $query) && $query['rarity'] !== null) {
+            $rawRarity = $query['rarity'];
+            if (!is_array($rawRarity)) {
                 return new JsonResponse(
-                    [
-                        'error' => sprintf(
-                            'Unsupported rarity: %s. Allowed values: %s.',
-                            implode(', ', $invalid),
-                            implode(', ', CollectionPlaysetService::RARITIES),
-                        ),
-                    ],
-                    Response::HTTP_UNPROCESSABLE_ENTITY,
+                    ['error' => 'Query parameter "rarity" must be an array.'],
+                    Response::HTTP_BAD_REQUEST,
                 );
+            }
+
+            if (count($rawRarity) > self::MAX_RARITY_ITEMS) {
+                return new JsonResponse(
+                    ['error' => sprintf('Query parameter "rarity" exceeds maximum of %d items.', self::MAX_RARITY_ITEMS)],
+                    Response::HTTP_BAD_REQUEST,
+                );
+            }
+
+            foreach ($rawRarity as $item) {
+                if (!is_string($item) || str_contains($item, "\0") || !mb_check_encoding($item, 'UTF-8')) {
+                    return new JsonResponse(
+                        ['error' => 'Query parameter "rarity" must contain only valid string values.'],
+                        Response::HTTP_BAD_REQUEST,
+                    );
+                }
+            }
+
+            if ($rawRarity !== []) {
+                $rarities = array_values(array_unique($rawRarity));
+                $invalid  = array_diff($rarities, CollectionPlaysetService::RARITIES);
+                if ($invalid !== []) {
+                    return new JsonResponse(
+                        [
+                            'error' => sprintf(
+                                'Unsupported rarity: %s. Allowed values: %s.',
+                                implode(', ', $invalid),
+                                implode(', ', CollectionPlaysetService::RARITIES),
+                            ),
+                        ],
+                        Response::HTTP_UNPROCESSABLE_ENTITY,
+                    );
+                }
             }
         }
 

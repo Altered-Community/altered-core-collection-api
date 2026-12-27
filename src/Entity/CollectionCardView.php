@@ -43,6 +43,7 @@ use Symfony\Component\Validator\Constraints as Assert;
             processor: CollectionProcessor::class,
             denormalizationContext: ['groups' => ['collection:write']],
             normalizationContext: ['groups' => ['collection:read']],
+            validationContext: ['groups' => ['Default', 'collection:write']],
         ),
         new Patch(
             uriTemplate: '/collection/{id}',
@@ -95,12 +96,13 @@ class CollectionCardView
     #[ORM\Column(length: 100)]
     #[Groups(['collection:read', 'collection:write'])]
     #[Assert\NotBlank(groups: ['collection:write'])]
+    #[Assert\Length(max: 100, groups: ['collection:write'])]
     #[Assert\Regex(
-        pattern: '/^ALT_[A-Z0-9]+_[A-Z0-9]+_[A-Z]+_\d+_[A-Z0-9]+(_\d+)?$/',
+        pattern: '/^ALT_[A-Z0-9]+_[A-Z0-9]+_[A-Z]+_\d+_[A-Z0-9]+(_\d+)?$/D',
         message: 'Invalid card reference format. Expected: ALT_CORE_B_AX_01_C',
         groups: ['collection:write'],
     )]
-    private string $cardReference;
+    private string $cardReference = '';
 
     #[ORM\Column(type: 'smallint', options: ['default' => 1])]
     #[Groups(['collection:read', 'collection:write', 'collection:patch'])]

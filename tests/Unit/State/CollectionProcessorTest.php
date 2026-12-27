@@ -17,6 +17,7 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
+use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 
 class CollectionProcessorTest extends TestCase
 {
@@ -166,5 +167,27 @@ class CollectionProcessorTest extends TestCase
         $this->assertSame($view, $result);
         $this->assertSame('', $result->getCardSet());
         $this->assertNull($result->getName());
+    }
+
+    public function testProcessPostRejectsArrayLocaleWithBadRequest(): void
+    {
+        $badRequestStack = $this->createMock(RequestStack::class);
+        $badRequestStack->method('getCurrentRequest')
+            ->willReturn(new Request(['locale' => ['fr']]));
+
+        $processor = new CollectionProcessor(
+            $this->em,
+            $this->security,
+            $this->alteredCoreClient,
+            $badRequestStack,
+            $this->cardRepository,
+        );
+
+        $view = new CollectionCardView();
+        $view->setCardReference('ALT_CORE_B_AX_01_C');
+
+        $this->expectException(BadRequestHttpException::class);
+
+        $processor->process($view, new Post());
     }
 }

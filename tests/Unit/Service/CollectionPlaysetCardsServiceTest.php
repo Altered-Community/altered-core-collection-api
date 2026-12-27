@@ -499,4 +499,16 @@ class CollectionPlaysetCardsServiceTest extends TestCase
 
         $this->assertArrayNotHasKey('ownedCardProducts', $version);
     }
+
+    public function testHugePageNumberDoesNotOverflowSliceOffset(): void
+    {
+        $this->mockUniverse([$this->version('ALT_DUSTER_B_AX_88_C', 'AX', 'COMMON', false)]);
+        $this->mockOwned([]);
+
+        $result = $this->service->listCards($this->user, page: PHP_INT_MAX, itemsPerPage: 100);
+
+        $this->assertSame([], $result['items']);
+        $this->assertSame(1, $result['totalItems']);
+        $this->assertSame(1, $result['totalPages']);
+    }
 }

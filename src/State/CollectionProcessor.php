@@ -14,6 +14,7 @@ use App\Repository\CollectionCardRepository;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\HttpFoundation\RequestStack;
+use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 use Symfony\Component\Validator\ConstraintViolation;
 use Symfony\Component\Validator\ConstraintViolationList;
 
@@ -41,7 +42,7 @@ class CollectionProcessor implements ProcessorInterface
 
         /** @var User $user */
         $user   = $this->security->getUser();
-        $locale = $this->requestStack->getCurrentRequest()?->query->get('locale', 'fr') ?? 'fr';
+        $locale = $this->extractLocale();
         $isNew  = $data->getId() === null;
 
         if ($isNew) {
@@ -74,6 +75,30 @@ class CollectionProcessor implements ProcessorInterface
         $this->em->flush();
 
         return $data;
+    }
+
+    private function extractLocale(): string
+    {
+        $request = $this->requestStack->getCurrentRequest();
+        if ($request === null) {
+            return 'fr';
+        }
+
+        $query = $request->query->all();
+        if (!array_key_exists('locale', $query) || $query['locale'] === null || $query['locale'] === '') {
+            return 'fr';
+        }
+
+        $locale = $query['locale'];
+        if (
+            !is_string($locale)
+            || str_contains($locale, "\0")
+            || !preg_match('/^[a-zA-Z]{2,3}(?:[_-][a-zA-Z0-9]{2,4})?$/D', $locale)
+        ) {
+            throw new BadRequestHttpException('Query parameter "locale" must be a valid locale string.');
+        }
+
+        return $locale;
     }
 
     private function guardDuplicate(string $cardReference, User $user): void

@@ -307,4 +307,98 @@ class CollectionBatchControllerTest extends TestCase
 
         $this->assertSame(Response::HTTP_OK, $response->getStatusCode());
     }
+
+    // ── Hardening tests ───────────────────────────────────────────────────────
+
+    public function testImportReturns400ForArrayOrInvalidLocale(): void
+    {
+        $req1 = new Request(['locale' => ['fr']], [], [], [], [], [], json_encode([
+            'cards' => [['cardReference' => 'ALT_CORE_B_AX_01_C', 'quantity' => 1]],
+        ]));
+        $this->assertSame(Response::HTTP_BAD_REQUEST, $this->controller->import($req1)->getStatusCode());
+
+        $req2 = new Request(['locale' => "fr\0"], [], [], [], [], [], json_encode([
+            'cards' => [['cardReference' => 'ALT_CORE_B_AX_01_C', 'quantity' => 1]],
+        ]));
+        $this->assertSame(Response::HTTP_BAD_REQUEST, $this->controller->import($req2)->getStatusCode());
+    }
+
+    public function testImportReturns422ForNonObjectEntryInvalidIsFoilOrTrailingNewline(): void
+    {
+        $this->assertSame(
+            Response::HTTP_UNPROCESSABLE_ENTITY,
+            $this->controller->import($this->postRequest(['cards' => ['not-an-object']]))->getStatusCode(),
+        );
+
+        $this->assertSame(
+            Response::HTTP_UNPROCESSABLE_ENTITY,
+            $this->controller->import($this->postRequest([
+                'cards' => [['cardReference' => 'ALT_CORE_B_AX_01_C', 'quantity' => 1, 'isFoil' => ['bad']]],
+            ]))->getStatusCode(),
+        );
+
+        $this->assertSame(
+            Response::HTTP_UNPROCESSABLE_ENTITY,
+            $this->controller->import($this->postRequest([
+                'cards' => [['cardReference' => "ALT_CORE_B_AX_01_C\n", 'quantity' => 1]],
+            ]))->getStatusCode(),
+        );
+    }
+
+    public function testImportDeduplicatesSameCardReferenceWithinBatch(): void
+    {
+        $ref = 'ALT_CORE_B_AX_01_C';
+
+        $this->cardRepository->method('findByReferencesAndUser')->willReturn([]);
+        $this->alteredCoreClient->expects($this->once())
+            ->method('getCardsByReferences')
+            ->with([$ref], 'fr')
+            ->willReturn([]);
+        $this->em->expects($this->exactly(2))->method('flush');
+        $this->serializer->expects($this->once())
+            ->method('serialize')
+            ->with($this->callback(function (array $payload) use ($ref): bool {
+                return count($payload['created']) === 1 && $payload['skipped'] === [$ref];
+            }), 'json', ['groups' => ['collection:read']])
+            ->willReturn('{"created":[{}],"skipped":["ALT_CORE_B_AX_01_C"]}');
+
+        $response = $this->controller->import($this->postRequest([
+            'cards' => [
+                ['cardReference' => $ref, 'quantity' => 1, 'isFoil' => false],
+                ['cardReference' => $ref, 'quantity' => 2, 'isFoil' => false],
+            ],
+        ]));
+
+        $this->assertSame(Response::HTTP_CREATED, $response->getStatusCode());
+    }
+
+    public function testBulkUpdateRejectsNonObjectOverflowIdAndNonBooleanIsFoil(): void
+    {
+        $this->assertSame(
+            Response::HTTP_UNPROCESSABLE_ENTITY,
+            $this->controller->bulkUpdate($this->patchRequest(['updates' => ['bad']]))->getStatusCode(),
+        );
+        $this->assertSame(
+            Response::HTTP_UNPROCESSABLE_ENTITY,
+            $this->controller->bulkUpdate($this->patchRequest(['updates' => [['id' => 0, 'quantity' => 1]]]))->getStatusCode(),
+        );
+        $this->assertSame(
+            Response::HTTP_UNPROCESSABLE_ENTITY,
+            $this->controller->bulkUpdate($this->patchRequest(['updates' => [['id' => 2147483648, 'quantity' => 1]]]))->getStatusCode(),
+        );
+        $this->assertSame(
+            Response::HTTP_UNPROCESSABLE_ENTITY,
+            $this->controller->bulkUpdate($this->patchRequest(['updates' => [['id' => 1, 'isFoil' => 'yes']]]))->getStatusCode(),
+        );
+    }
+
+    public function testBulkDeleteRejectsNonIntArrayAndOverflowIds(): void
+    {
+        $this->viewRepository->expects($this->never())->method('findByIdsAndUser');
+
+        foreach ([['bad'], [['nested']], [true], [0], [-1], [2147483648]] as $badIds) {
+            $response = $this->controller->bulkDelete($this->deleteRequest(['ids' => $badIds]));
+            $this->assertSame(Response::HTTP_UNPROCESSABLE_ENTITY, $response->getStatusCode());
+        }
+    }
 }
